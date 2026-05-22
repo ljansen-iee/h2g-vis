@@ -438,17 +438,17 @@ def _iter_coords(geometry):
 
 
 def _value_to_color(value, vmin, vmax, no_data=False):
-    """Map a scalar value to an RGBA list using a yellow→teal gradient."""
+    """Map a scalar value to an RGBA list using a teal→yellow gradient (viridis_r)."""
     if no_data or value is None:
         return [180, 180, 180, 160]  # grey for missing
     if vmax == vmin:
         t = 0.5
     else:
         t = max(0.0, min(1.0, (value - vmin) / (vmax - vmin)))
-    # low: #005b7f (0, 91, 127), high: #fce356 (252, 227, 86)
-    r = int(0 + t * (252 - 0))
-    g = int(91 + t * (227 - 91))
-    b = int(127 + t * (86 - 127))
+    # low: #fce356 (252, 227, 86), high: #005b7f (0, 91, 127)
+    r = int(252 + t * (0 - 252))
+    g = int(227 + t * (91 - 227))
+    b = int(86 + t * (127 - 86))
     return [r, g, b, 200]
 
 
@@ -527,7 +527,7 @@ def _render_marginal_map(df_prices, unit_label,
             <div style="display:flex; align-items:center; gap:8px; margin-bottom:2px;">
               <div style="font-size:12px; white-space:nowrap;">{vmin:.0f} {_unit}</div>
               <div style="flex:1; height:12px; border-radius:4px;
-                          background: linear-gradient(to right, #005b7f, #fce356);"></div>
+                          background: linear-gradient(to right, #fce356, #005b7f);"></div>
               <div style="font-size:12px; white-space:nowrap;">{vmax:.0f} {_unit}</div>
             </div>
             <div style="font-size:11px; color:grey; margin-bottom:4px;">
