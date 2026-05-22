@@ -96,11 +96,15 @@ def extract_wildcards_from_filename(filename):
 def collect_files_from_directories(all_postnetworks_dir):
     """
     Collects all existing files from the directories specified in all_postnetworks_dir.
+    Filters to only include actual .nc files (excludes xarray metadata files).
     """
     files_in_folder = {}
     for run_name, path in all_postnetworks_dir.items():
         if path.exists() and path.is_dir():
-            files_in_folder[f"{run_name}"] = list(path.glob('*'))
+            # Filter to only .nc files (excludes xarray metadata like 'file.nc:Zone.Identifier')
+            files_in_folder[f"{run_name}"] = [
+                f for f in path.glob('*.nc') if f.is_file()
+            ]
         else:
             files_in_folder[f"{run_name}"] = []
 
@@ -203,7 +207,7 @@ def calculate_gwkm(n, selection=None, decimals=1, which="optimal"):
     return gwkm.round(decimals)
 
 
-nc_files = nc_files.query("clusters == '11'") # for testing, to be removed
+# nc_files = nc_files.query("clusters == '11'") # REMOVED: Debug filter that was filtering out all data```
 
 # initialise dicts per metric (market balance, optimal capacities, costs, marginal prices) with dataframes per bus_carrier or other groups
 
@@ -235,7 +239,15 @@ pypsa.options.params.statistics.round = 6
 
 for nc_files_idx in nc_files.index:
     
-    n = pypsa.Network(nc_files.at[nc_files_idx,"file"])
+    file_path = str(nc_files.at[nc_files_idx, "file"])
+    
+    try:
+        n = pypsa.Network(file_path)
+    except Exception as e:
+        print(f"WARNING: Could not load network file {file_path}")
+        print(f"  Error: {type(e).__name__}: {str(e)[:100]}...")
+        print(f"  Skipping this file.")
+        continue
 
     # energy balance per bus_carrier in TWh
     for bus_carrier in balance_dict.keys():
