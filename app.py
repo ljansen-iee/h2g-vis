@@ -511,16 +511,13 @@ def _render_marginal_map(df_prices, unit_label,
             "style": {"backgroundColor": "white", "color": "black", "fontSize": "13px"},
         }
 
-        st.pydeck_chart(
-            pdk.Deck(
-                layers=[layer],
-                initial_view_state=view_state,
-                tooltip=tooltip,
-                map_style="light",
-            ),
-            use_container_width=True,
-            height=700,
+        deck = pdk.Deck(
+            layers=[layer],
+            initial_view_state=view_state,
+            tooltip=tooltip,
+            map_style="light",
         )
+        st.pydeck_chart(deck, use_container_width=True, height=700)
         _unit = unit_label.split("(")[-1].rstrip(")")
         st.markdown(
             f"""
@@ -536,6 +533,30 @@ def _render_marginal_map(df_prices, unit_label,
             </div>
             """,
             unsafe_allow_html=True,
+        )
+        _country_txt = f"{len(selected_countries)} countr{'y' if len(selected_countries) == 1 else 'ies'}"
+        _legend_html = (
+            f'<div style="position:fixed;bottom:20px;left:50%;transform:translateX(-50%);'
+            f'background:white;padding:8px 12px;border-radius:6px;'
+            f'box-shadow:0 1px 4px rgba(0,0,0,0.2);min-width:300px;">'
+            f'<div style="display:flex;align-items:center;gap:8px;margin-bottom:2px;">'
+            f'<div style="font-size:12px;white-space:nowrap;">{vmin:.0f} {_unit}</div>'
+            f'<div style="flex:1;height:12px;border-radius:4px;'
+            f'background:linear-gradient(to right,#fce356,#005b7f);"></div>'
+            f'<div style="font-size:12px;white-space:nowrap;">{vmax:.0f} {_unit}</div>'
+            f'</div>'
+            f'<div style="font-size:11px;color:grey;">'
+            f'{_country_txt} &nbsp;·&nbsp; {n_non_null}/{n_features} countries with data'
+            f'</div></div>'
+        )
+        _html = deck.to_html(as_string=True).replace("</body>", _legend_html + "</body>")
+        st.download_button(
+            label="⬇ Download map (.html)",
+            data=_html,
+            file_name=f"marginal_price_map_{map_year}_{map_level}.html",
+            mime="text/html",
+            key=f"dl_map_{map_year}_{map_level}",
+            use_container_width=True,
         )
 
 # ---------------------------------------------------------------------------
