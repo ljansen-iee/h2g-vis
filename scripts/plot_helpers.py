@@ -3,6 +3,7 @@ import plotly.io as pio
 import pandas as pd
 from pathlib import Path
 import os
+import re
 import sys
 from typing import Callable, Any, Hashable, List, Optional, Union, Tuple
 import pandas as pd
@@ -1307,6 +1308,34 @@ def get_scen_col_function(name: str):
     return functions[name]
 
 
+_CHEMICAL_FORMULAS = {
+    "H2": "H₂", "H2O": "H₂O", "CO2": "CO₂", "CH4": "CH₄",
+    "CH3OH": "CH₃OH", "NH3": "NH₃",
+}
+_FORMULA_PATTERN = re.compile(r"\b(?:" + "|".join(_CHEMICAL_FORMULAS) + r")\b", re.IGNORECASE)
+_TECHNOLOGY_LABELS = {
+    "h2 electrolysis": "H₂ Electrolysis",
+    "h2 fuel cell": "Hydrogen fuel cell",
+    "h2 export": "Hydrogen export",
+    "h2 tank": "Hydrogen tank",
+    "h2 underground storage": "Underground hydrogen storage",
+    "co2 sequestration": "CO₂ sequestration",
+    "ch4 synthesis": "Methane synthesis",
+    "ch3oh synthesis": "Methanol synthesis",
+    "nh3 synthesis": "Ammonia synthesis",
+}
+
+
+def format_chemical_legend(fig):
+    """Format trace labels without changing carrier keys, colors, or legend groups."""
+    for trace in fig.data:
+        if trace.name:
+            name = _TECHNOLOGY_LABELS.get(trace.name.lower(), trace.name)
+            trace.name = _FORMULA_PATTERN.sub(
+                lambda match: _CHEMICAL_FORMULAS[match[0].upper()], name
+            )
+
+
 def apply_standard_styling(fig, chart_type: str, config: dict = None):
     """
     Apply standard styling to plotly figures based on chart type.
@@ -1512,6 +1541,8 @@ def plot_energy_balance(
                 flip_axes=flip_axes
             )
     
+    format_chemical_legend(fig)
+
     # Save figure
     if save_dir:
         fig_name = chart_config.get('fig_name', f"{carrier}_balance")
@@ -1631,6 +1662,8 @@ def plot_capacity(
         textfont_size = chart_config.get('totals_font_size', 14)
         fig = add_totals_to_plot(fig, supply_sum_df, textfont_size=textfont_size, flip_axes=flip_axes)
     
+    format_chemical_legend(fig)
+
     # Save figure
     if save_dir:
         fig_name = chart_config.get('fig_name', f"{carrier}_capacity")
@@ -1739,12 +1772,76 @@ def plot_gwkm(
     return fig, df_long
 
 
+def marginal_price_dumbbell_fig(
+    df, year, data_start="low", data_mid="mid", data_end="high", *,
+    country_names=None, volume_labels=None,
+    xaxis_title="Marginal export cost of hydrogen (€/MWh)",
+    conversion_factor=0.03333,
+    xaxis2_title="Marginal export cost of hydrogen (€/kg)",
+):
+    """Plot the three export scenarios with energy- and mass-based price axes."""
+    df = df[df.year == year]
+    country_names = country_names or {}
+    year_volumes = (volume_labels or {}).get(year, {})
+    levels = (data_start, data_mid, data_end)
+    rows, skipped = [], []
+
+    for country in df["country"].unique():
+        country_df = df.loc[df.country == country]
+        values = []
+        for level in levels:
+            series = country_df.loc[country_df.scen == f"{country}-{level}", "value"]
+            values.append(series.iloc[0] if not series.empty else None)
+        missing = [levels[i] for i in (0, 2) if values[i] is None]
+        if missing:
+            skipped.append(f"{country} (missing: {', '.join(missing)})")
+        else:
+            rows.append((country_names.get(country, country), values))
+
+    rows.sort(key=lambda row: row[1][0], reverse=True)
+    names = [name for name, _ in rows]
+    max_val = max((v for _, values in rows for v in values if v is not None), default=1)
+    line_x, line_y = [], []
+    for name, values in rows:
+        span = [v for v in values if v is not None]
+        line_x.extend([min(span), max(span), None])
+        line_y.extend([name, name, None])
+
+    fig = go.Figure(go.Scatter(x=line_x, y=line_y, mode="lines", showlegend=False,
+                               marker=dict(color="grey")))
+    for i, (level, color, position) in enumerate(zip(
+        levels, ("#99bdcc", "#669db2", "#005b7f"), ("middle left", None, "middle right"),
+    )):
+        x = [values[i] for _, values in rows if values[i] is not None]
+        y = [name for name, values in rows if values[i] is not None]
+        label = f"{level} ({year_volumes[level]})" if level in year_volumes else level
+        fig.add_scatter(
+            x=x, y=y, name=label, mode="markers+text" if position else "markers",
+            text=[f"{v:.0f}" for v in x] if position else None, textposition=position,
+            textfont=dict(size=11), marker=dict(color=color, size=13),
+        )
+
+    price_range = [80, max_val * 1.1] if rows else [80, 100]
+    converted_range = [v * conversion_factor for v in price_range]
+    if names:
+        fig.add_scatter(x=converted_range, y=[names[0], names[0]], xaxis="x2", mode="markers",
+                        marker=dict(opacity=0), showlegend=False, hoverinfo="skip")
+    fig.update_layout(
+        height=max(500, len(names) * 45),
+        legend=dict(x=0.95, y=1, xanchor="left", yanchor="top", itemclick=False),
+        xaxis=dict(title=xaxis_title, range=price_range),
+        yaxis=dict(title="", categoryorder="array", categoryarray=names),
+        xaxis2=dict(title=xaxis2_title, overlaying="x", side="top", range=converted_range),
+    )
+    return fig, skipped
+
+
 def h2o_cost_bar_fig(df_scen, year, components,
                      scen_order_list=None,
                      component_colors=None,
-                     value_axis_title="Average water costs per H2 (€/MWh<sub>H2</sub>)",
+                     value_axis_title="Average water costs per unit of hydrogen (€/MWh)",
                      conversion_factor=0.0333,
-                     secondary_axis_title="Average water costs per H2 (€/kg<sub>H2</sub>)",
+                     secondary_axis_title="Average water costs per unit of hydrogen (€/kg)",
                      secondary_axis_color="#a8508c",
                      min_pct_label=100,
                      show_totals=True,
@@ -1921,6 +2018,7 @@ def h2o_cost_bar_fig(df_scen, year, components,
             legend=dict(x=1.01, y=1, xanchor="left", yanchor="top"),
             margin=dict(l=0, r=90, t=40, b=80),
         )
+    format_chemical_legend(fig)
     return fig
 
 
@@ -1950,7 +2048,7 @@ def load_plot_config(config_path: str = None):
     if not config_path.exists():
         raise FileNotFoundError(f"Configuration file not found: {config_path}")
     
-    with open(config_path, 'r') as f:
+    with config_path.open(encoding="utf-8") as f:
         config = yaml.safe_load(f)
     
     return config

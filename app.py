@@ -3,7 +3,6 @@ import streamlit as st
 import pandas as pd
 import plotly.express as px
 import plotly.graph_objects as go
-import pydeck as pdk
 import json
 from pathlib import Path
 
@@ -24,10 +23,12 @@ from scripts.plot_helpers import (
     colors,
     get_scen_col_function,
     apply_standard_styling,
+    format_chemical_legend,
     update_layout,
     plot_energy_balance,
     plot_capacity,
     plot_gwkm,
+    marginal_price_dumbbell_fig,
     h2o_cost_bar_fig,
     register_template,
     export_plotly_figure,
@@ -286,15 +287,15 @@ DATASETS = {
         "type": "balance", "carrier": "oil", "chart_key": "liquid_fuel_balance",
         "rename": rename_oil,
     },
-    "CH4 balance": {
+    "Methane (CH₄) balance": {
         "type": "balance", "carrier": "gas", "chart_key": "ch4_balance",
         "rename": rename_gas,
     },
-    "CO2 capture and usage": {
+    "CO₂ capture and use": {
         "type": "balance", "carrier": "co2 stored", "chart_key": "co2_stored_balance",
         "rename": rename_co2_stored,
     },
-    "CO2 emissions": {
+    "CO₂ emissions": {
         "type": "balance", "carrier": "co2", "chart_key": "co2_emissions",
         "rename": rename_co2,
     },
@@ -304,117 +305,9 @@ DATASETS = {
     },
     "System costs": {"type": "costs", "chart_key": "system_costs"},
     "Grid km (AC)": {"type": "gwkm", "filename": "gwkm_dict_AC.csv"},
-    "Grid km (H2 pipeline)": {"type": "gwkm", "filename": "gwkm_dict_H2 pipeline.csv"},
+    "Grid km (hydrogen pipeline)": {"type": "gwkm", "filename": "gwkm_dict_H2 pipeline.csv"},
     "Water cost breakdown": {"type": "h2o_cost", "chart_key": "h2o_cost_breakdown", "rename": rename_h2o},
 }
-
-# ---------------------------------------------------------------------------
-# Marginal-price dumbbell chart (one per year)
-# ---------------------------------------------------------------------------
-
-def _marginal_price_dumbbell(df, year, data_start, data_mid, data_end,
-                             use_iso2=True,
-                             xaxis_title="Marginal price (\u20ac/MWh<sub>H2</sub>)",
-                             conversion_factor=0.03333,
-                             xaxis2_title="Marginal price (\u20ac/kg H2)",
-                             xaxis2_color="#a8508c"):
-
-    df = df[(df.year == year)].copy()
-    countries = df["country"].unique()
-
-    # Build legend names with volume suffixes from config
-    yr_volumes = VOLUME_LABELS.get(year, {})
-    label_start = f"{data_start} ({yr_volumes[data_start]})" if data_start in yr_volumes else data_start
-    label_mid   = f"{data_mid} ({yr_volumes[data_mid]})"     if data_mid   in yr_volumes else data_mid
-    label_end   = f"{data_end} ({yr_volumes[data_end]})"     if data_end   in yr_volumes else data_end
-
-    vals_start, vals_mid, vals_end, valid = [], [], [], []
-    skipped = []
-
-    for country in countries:
-        s = df.loc[(df.scen == f"{country}-{data_start}") & (df.country == country), "value"]
-        m = df.loc[(df.scen == f"{country}-{data_mid}")   & (df.country == country), "value"]
-        e = df.loc[(df.scen == f"{country}-{data_end}")   & (df.country == country), "value"]
-        if len(s) > 0 and len(e) > 0:
-            vals_start.append(s.values[0])
-            vals_end.append(e.values[0])
-            vals_mid.append(m.values[0] if len(m) > 0 else None)
-            valid.append(country)
-        else:
-            missing = []
-            if len(s) == 0:
-                missing.append(data_start)
-            if len(e) == 0:
-                missing.append(data_end)
-            skipped.append(f"{country} (missing: {', '.join(missing)})")
-
-    # Sort descending by data_start value (highest at bottom, lowest at top)
-    order = sorted(range(len(vals_start)), key=lambda i: vals_start[i], reverse=True)
-    valid      = [valid[i]      for i in order]
-    vals_start = [vals_start[i] for i in order]
-    vals_end   = [vals_end[i]   for i in order]
-    vals_mid   = [vals_mid[i]   for i in order]
-
-    # Map ISO2 codes to full country names (or keep codes)
-    valid_names = valid if use_iso2 else [ISO2_TO_NAME.get(c, c) for c in valid]
-
-    # Compute max value for axis range
-    all_vals = vals_start + vals_end + [v for v in vals_mid if v is not None]
-    max_val = max(all_vals) if all_vals else 1
-
-    # Connecting lines spanning full range (including mid)
-    line_x, line_y = [], []
-    for vs, vm, ve, name in zip(vals_start, vals_mid, vals_end, valid_names):
-        span = [v for v in [vs, vm, ve] if v is not None]
-        line_x.extend([min(span), max(span), None])
-        line_y.extend([name, name, None])
-
-    fig = go.Figure(data=[
-        go.Scatter(x=line_x, y=line_y, mode="lines", showlegend=False,
-                   marker=dict(color="grey")),
-        go.Scatter(
-            x=vals_start, y=valid_names, mode="markers+text", name=label_start,
-            text=[f"{v:.0f}" for v in vals_start], textposition="middle left",
-            textfont=dict(size=11), marker=dict(color="#99bdcc", size=13),
-        ),
-        go.Scatter(
-            x=[v for v in vals_mid if v is not None],
-            y=[n for n, v in zip(valid_names, vals_mid) if v is not None],
-            mode="markers", name=label_mid,
-            marker=dict(color="#669db2", size=13),
-        ),
-        go.Scatter(
-            x=vals_end, y=valid_names, mode="markers+text", name=label_end,
-            text=[f"{v:.0f}" for v in vals_end], textposition="middle right",
-            textfont=dict(size=11), marker=dict(color="#005b7f", size=13),
-        ),
-        # Invisible trace to anchor the secondary x-axis
-        go.Scatter(
-            x=[80 * conversion_factor, max_val * 1.1 * conversion_factor],
-            y=[valid_names[0], valid_names[0]],
-            xaxis="x2", mode="markers",
-            marker=dict(opacity=0), showlegend=False, hoverinfo="skip",
-        ),
-    ])
-
-    fig.update_layout(
-        height=max(500, len(valid_names) * 45),
-        legend=dict(x=0.95, y=1, xanchor="left", yanchor="top"),
-        legend_itemclick=False,
-        xaxis_title=xaxis_title,
-        xaxis=dict(range=[80, max_val * 1.1]),
-        yaxis=dict(title="", categoryorder="array", categoryarray=valid_names),
-        xaxis2=dict(
-            title=dict(text=xaxis2_title, font=dict(color=xaxis2_color)),
-            overlaying="x", side="top",
-            range=[80 * conversion_factor, max_val * 1.1 * conversion_factor],
-            tickfont=dict(color=xaxis2_color),
-            linecolor=xaxis2_color,
-            tickcolor=xaxis2_color,
-        ),
-    )
-    return fig, skipped
-
 
 # ---------------------------------------------------------------------------
 # Map helpers
@@ -422,6 +315,52 @@ def _marginal_price_dumbbell(df, year, data_start, data_mid, data_end,
 
 _COUNTRY_SHAPES_DIR = Path(__file__).parent / "resources" / "country_shapes"
 _COUNTRY_SHAPE_TEMPLATE = "H2G_A_{country}_country_shape.geojson"
+_BUS_REGION_SHAPES_DIR = Path(__file__).parent / "results" / "scenarios_H2G_bus_regions"
+_BUS_REGION_SHAPE_TEMPLATE = "H2G_A_{country}_{year}_regions_onshore_elec_s_10.geojson"
+_BUS_REGION_SIMPLIFY_TOLERANCE = 0.005
+_PRICE_MAP_TEMPLATE = Path(__file__).parent / "maps" / "marginal_price_map.html"
+_PRICE_MAP_BASEMAP = _PRICE_MAP_TEMPLATE.with_name("ne_110m_admin_0_countries.geojson")
+
+
+@st.cache_data
+def _load_price_map_basemap():
+    raw = json.loads(_PRICE_MAP_BASEMAP.read_text(encoding="utf-8"))
+    features, labels = [], []
+    for feature in raw["features"]:
+        features.append({"type": "Feature", "geometry": feature["geometry"], "properties": {}})
+        props = feature["properties"]
+        if props["LABELRANK"] <= 5 and props["NAME_EN"] != "Antarctica":
+            name = props["NAME_EN"]
+            if name == "Democratic Republic of the Congo":
+                name = "DR Congo"
+            labels.append((props["LABELRANK"], name, props["LABEL_Y"], props["LABEL_X"]))
+    return {"type": "FeatureCollection", "features": features}, sorted(labels)
+
+
+@st.cache_data(max_entries=4)
+def _load_merged_bus_region_geojson(countries_tuple, year):
+    """Load and simplify selected bus-region polygons for responsive map rendering."""
+    from shapely.geometry import mapping, shape
+
+    all_features = []
+    missing_files = []
+    for country in countries_tuple:
+        filename = _BUS_REGION_SHAPE_TEMPLATE.format(country=country, year=year)
+        path = _BUS_REGION_SHAPES_DIR / filename
+        if not path.exists():
+            missing_files.append(filename)
+            continue
+
+        with path.open(encoding="utf-8") as geojson_file:
+            geojson = json.load(geojson_file)
+        for feature in geojson.get("features", []):
+            geometry = shape(feature["geometry"]).simplify(
+                _BUS_REGION_SIMPLIFY_TOLERANCE,
+                preserve_topology=True,
+            )
+            all_features.append({**feature, "geometry": mapping(geometry)})
+
+    return all_features, missing_files
 
 
 def _iter_coords(geometry):
@@ -452,9 +391,72 @@ def _value_to_color(value, vmin, vmax, no_data=False):
     return [r, g, b, 200]
 
 
-def _render_marginal_map(df_prices, unit_label,
-                         selected_countries, selected_levels, year, sdir_str):
-    """Render a PyDeck choropleth map of H2 export bus marginal prices per country."""
+def _build_bus_region_map_layer_data(countries_tuple, year, sdir_str, map_level):
+    """Join regional H2 bus prices to the matching country/year polygons."""
+    all_features, missing_files = _load_merged_bus_region_geojson(countries_tuple, year)
+    if not all_features:
+        return None, None, None, None, None, None, 0, 0, missing_files
+
+    df_prices = _load_marginal_prices(sdir_str)
+    scenarios = {f"{country}-{map_level}" for country in countries_tuple}
+    h2_bus_mask = df_prices["variable"].astype(str).str.endswith(" H2")
+    price_rows = df_prices.loc[
+        df_prices["scen"].isin(scenarios)
+        & (df_prices["year"] == year)
+        & h2_bus_mask,
+        ["scen", "variable", "value"],
+    ]
+    price_lookup = {
+        (scenario.rsplit("-", 1)[0], bus.removesuffix(" H2")): value
+        for scenario, bus, value in price_rows.itertuples(index=False, name=None)
+    }
+
+    values = []
+    for feature in all_features:
+        properties = feature["properties"]
+        name = properties.get("name", "")
+        country = properties.get("country", name.split(".", 1)[0])
+        value = price_lookup.get((country, name))
+        values.append(None if value is None or pd.isna(value) else float(value))
+
+    non_null = [value for value in values if value is not None]
+    vmin = min(non_null) if non_null else 0
+    vmax = max(non_null) if non_null else 1
+    features_colored = [
+        {
+            **feature,
+            "properties": {
+                **feature["properties"],
+                "value": round(value, 2) if value is not None else None,
+                "fill_color": _value_to_color(value, vmin, vmax, no_data=value is None),
+            },
+        }
+        for feature, value in zip(all_features, values)
+    ]
+    geojson_colored = {"type": "FeatureCollection", "features": features_colored}
+
+    all_lons, all_lats = [], []
+    for feature in all_features:
+        for lon, lat in _iter_coords(feature["geometry"]):
+            all_lons.append(lon)
+            all_lats.append(lat)
+    view_lon = (min(all_lons) + max(all_lons)) / 2
+    view_lat = (min(all_lats) + max(all_lats)) / 2
+    span = max(max(all_lons) - min(all_lons), max(all_lats) - min(all_lats))
+    zoom = max(1.5, min(6.0, math.log2(360 / max(span, 1))))
+
+    return (
+        geojson_colored, vmin, vmax,
+        view_lon, view_lat, zoom,
+        len(all_features), len(non_null),
+        missing_files,
+    )
+
+
+def _render_marginal_map(df_prices, selected_countries, selected_levels, year, sdir_str):
+    """Render country-level hydrogen prices with live SVG export."""
+    legend_title = "Marginal export cost of hydrogen"
+    unit = "€/MWh"
     col_controls, col_map = st.columns([1, 3])
     map_year = year
 
@@ -482,81 +484,44 @@ def _render_marginal_map(df_prices, unit_label,
 
     with col_controls:
         if missing_files:
-            st.warning(f"GeoJSON not found for: {', '.join(missing_files)}")
+            st.warning(f"Map geometry not found for: {', '.join(missing_files)}")
 
     with col_map:
         if geojson_colored is None:
-            st.warning("No country shape GeoJSON files found for the selected countries.")
+            st.warning("No country geometry found for the selected countries.")
             return
 
-        view_state = pdk.ViewState(
-            longitude=view_lon,
-            latitude=view_lat,
-            zoom=zoom,
-            pitch=0,
+        map_summary = (
+            f"{len(selected_countries)} countr{'y' if len(selected_countries) == 1 else 'ies'}"
+            f" · {n_non_null}/{n_features} countries with data"
         )
-
-        layer = pdk.Layer(
-            "GeoJsonLayer",
-            data=geojson_colored,
-            get_fill_color="properties.fill_color",
-            get_line_color=[80, 80, 80, 200],
-            line_width_min_pixels=1,
-            pickable=True,
-            auto_highlight=True,
+        filename = f"marginal_price_map_{map_year}_{map_level}_countries"
+        basemap, labels = _load_price_map_basemap()
+        config = json.dumps({
+            "geojson": geojson_colored,
+            "basemap": basemap,
+            "labels": labels,
+            "center": [view_lon, view_lat],
+            "zoom": zoom,
+            "title": legend_title,
+            "unit": unit,
+            "low": f"{vmin:.0f} {unit}",
+            "high": f"{vmax:.0f} {unit}",
+            "summary": map_summary,
+            "filename": filename,
+        }, separators=(",", ":")).replace("<", "\\u003c")
+        map_html = _PRICE_MAP_TEMPLATE.read_text(encoding="utf-8").replace(
+            "__MAP_CONFIG__", config, 1
         )
-
-        tooltip = {
-            "html": "<b>{name}</b><br/>" + unit_label + ": {value}",
-            "style": {"backgroundColor": "white", "color": "black", "fontSize": "13px"},
-        }
-
-        deck = pdk.Deck(
-            layers=[layer],
-            initial_view_state=view_state,
-            tooltip=tooltip,
-            map_style="light",
-        )
-        st.pydeck_chart(deck, use_container_width=True, height=700)
-        _unit = unit_label.split("(")[-1].rstrip(")")
-        st.markdown(
-            f"""
-            <div style="display:flex; align-items:center; gap:8px; margin-bottom:2px;">
-              <div style="font-size:12px; white-space:nowrap;">{vmin:.0f} {_unit}</div>
-              <div style="flex:1; height:12px; border-radius:4px;
-                          background: linear-gradient(to right, #fce356, #005b7f);"></div>
-              <div style="font-size:12px; white-space:nowrap;">{vmax:.0f} {_unit}</div>
-            </div>
-            <div style="font-size:11px; color:grey; margin-bottom:4px;">
-              {len(selected_countries)} countr{'y' if len(selected_countries) == 1 else 'ies'} &nbsp;·&nbsp;
-              {n_non_null}/{n_features} countries with data
-            </div>
-            """,
-            unsafe_allow_html=True,
-        )
-        _country_txt = f"{len(selected_countries)} countr{'y' if len(selected_countries) == 1 else 'ies'}"
-        _legend_html = (
-            f'<div style="position:fixed;bottom:20px;left:50%;transform:translateX(-50%);'
-            f'background:white;padding:8px 12px;border-radius:6px;'
-            f'box-shadow:0 1px 4px rgba(0,0,0,0.2);min-width:300px;">'
-            f'<div style="display:flex;align-items:center;gap:8px;margin-bottom:2px;">'
-            f'<div style="font-size:12px;white-space:nowrap;">{vmin:.0f} {_unit}</div>'
-            f'<div style="flex:1;height:12px;border-radius:4px;'
-            f'background:linear-gradient(to right,#fce356,#005b7f);"></div>'
-            f'<div style="font-size:12px;white-space:nowrap;">{vmax:.0f} {_unit}</div>'
-            f'</div>'
-            f'<div style="font-size:11px;color:grey;">'
-            f'{_country_txt} &nbsp;·&nbsp; {n_non_null}/{n_features} countries with data'
-            f'</div></div>'
-        )
-        _html = deck.to_html(as_string=True).replace("</body>", _legend_html + "</body>")
+        st.iframe(map_html, height=812, width="stretch")
         st.download_button(
             label="⬇ Download map (.html)",
-            data=_html,
-            file_name=f"marginal_price_map_{map_year}_{map_level}.html",
+            data=map_html,
+            file_name=f"{filename}.html",
             mime="text/html",
-            key=f"dl_map_{map_year}_{map_level}",
-            use_container_width=True,
+            key=f"dl_{filename}",
+            on_click="ignore",
+            width="stretch",
         )
 
 # ---------------------------------------------------------------------------
@@ -564,7 +529,7 @@ def _render_marginal_map(df_prices, unit_label,
 # ---------------------------------------------------------------------------
 
 def _render_export_controls(fig, key: str) -> None:
-    """Render width/height inputs and a PNG download button below a chart.
+    """Render PNG and SVG downloads using the sidebar's export dimensions.
 
     Parameters
     ----------
@@ -584,19 +549,22 @@ def _render_export_controls(fig, key: str) -> None:
     )
     export_w = int(st.session_state.get("exp_w_global", 800))
     export_h = int(st.session_state.get("exp_h_global", 500))
-    _, col_dl = st.columns([10, 2])
-    with col_dl:
-        img_bytes = export_plotly_figure(fig, width=export_w, height=export_h)
-        if img_bytes is not None:
-            st.download_button(
-                label="⬇ Download figure (.png)",
-                data=img_bytes,
-                file_name=f"{key_safe}.png",
-                mime="image/png",
-                key=f"exp_dl_{key_safe}",
+    with st.container(horizontal=True, horizontal_alignment="right"):
+        for fmt, mime in (("png", "image/png"), ("svg", "image/svg+xml")):
+            img_bytes = export_plotly_figure(
+                fig, width=export_w, height=export_h, format=fmt,
             )
-        else:
-            st.caption("⚠ PNG export unavailable (kaleido not installed?)")
+            if img_bytes is None:
+                st.caption(f"⚠ {fmt.upper()} export unavailable (check Kaleido)")
+                continue
+            st.download_button(
+                label=f"⬇ Download figure (.{fmt})",
+                data=img_bytes,
+                file_name=f"{key_safe}.{fmt}",
+                mime=mime,
+                key=f"exp_dl_{key_safe}_{fmt}",
+                on_click="ignore",
+            )
 
 
 # ---------------------------------------------------------------------------
@@ -813,10 +781,14 @@ if spec["type"] == "marginal":
     ds, dm, de = "low", "mid", "high"
 
     with tab_chart:
-        fig, skipped = _marginal_price_dumbbell(df, selected_year, ds, dm, de, use_iso2=use_iso2)
+        fig, skipped = marginal_price_dumbbell_fig(
+            df, selected_year, ds, dm, de,
+            country_names=None if use_iso2 else ISO2_TO_NAME,
+            volume_labels=VOLUME_LABELS,
+        )
         if skipped:
             st.caption(f"Skipped: {', '.join(skipped)}")
-        st.plotly_chart(fig, use_container_width=True)
+        st.plotly_chart(fig, width="stretch")
         _render_export_controls(fig, dataset)
 
     with tab_table:
@@ -825,7 +797,7 @@ if spec["type"] == "marginal":
             _tbl["country"] = _tbl["country"].map(lambda c: ISO2_TO_NAME.get(c, c))
         st.dataframe(
             _tbl.sort_values(["year", "country", "scen"]),
-            use_container_width=True,
+            width="stretch",
         )
 
     if tab_map is not None:
@@ -833,8 +805,7 @@ if spec["type"] == "marginal":
             _df_map = _load_marginal_prices(str(SDIR))
             _df_map = _df_map[_df_map["country"].isin(selected_countries)].copy()
             _render_marginal_map(
-                _df_map, "Price (€/MWh<sub>H2</sub>)",
-                selected_countries, LEVEL_OPTIONS, selected_year, str(SDIR),
+                _df_map, selected_countries, LEVEL_OPTIONS, selected_year, str(SDIR),
             )
 
 elif spec["type"] in ("balance", "capacity"):
@@ -867,13 +838,13 @@ elif spec["type"] in ("balance", "capacity"):
             )
 
         with tab_chart:
-            st.plotly_chart(fig, use_container_width=True)
+            st.plotly_chart(fig, width="stretch")
             _render_export_controls(fig, dataset)
         with tab_table:
             if not use_iso2:
                 df = df.copy()
                 df["country"] = df["country"].map(lambda c: ISO2_TO_NAME.get(c, c))
-            st.dataframe(df, use_container_width=True)
+            st.dataframe(df, width="stretch")
 
     except (ValueError, KeyError) as e:
         st.error(f"No data available for this selection: {e}")
@@ -919,15 +890,16 @@ elif spec["type"] == "costs":
         fig = apply_standard_styling(fig, chart_config.get("chart_type", "bar"),
                                      chart_config)
         update_layout(fig, flip_axes=flip_axes)
+        format_chemical_legend(fig)
 
         with tab_chart:
-            st.plotly_chart(fig, use_container_width=True)
+            st.plotly_chart(fig, width="stretch")
             _render_export_controls(fig, dataset)
         with tab_table:
             if not use_iso2:
                 df = df.copy()
                 df["country"] = df["country"].map(lambda c: ISO2_TO_NAME.get(c, c))
-            st.dataframe(df, use_container_width=True)
+            st.dataframe(df, width="stretch")
 
     except (ValueError, KeyError) as e:
         st.error(f"No data available for this selection: {e}")
@@ -943,7 +915,7 @@ elif spec["type"] == "gwkm":
             rename_scen_function=rename_scen_func,
         )
         with tab_chart:
-            st.plotly_chart(fig, use_container_width=True)
+            st.plotly_chart(fig, width="stretch")
             _render_export_controls(fig, dataset)
         with tab_table:
             _gwkm_tbl = gwkm_plot_df[["country", "year", "scen", "variable", "value"]].copy()
@@ -951,7 +923,7 @@ elif spec["type"] == "gwkm":
                 _gwkm_tbl["country"] = _gwkm_tbl["country"].map(lambda c: ISO2_TO_NAME.get(c, c))
             st.dataframe(
                 _gwkm_tbl.sort_values(["year", "country"]),
-                use_container_width=True,
+                width="stretch",
             )
     except (ValueError, KeyError) as e:
         st.error(f"No data available for this selection: {e}")
@@ -970,13 +942,13 @@ elif spec["type"] == "stores":
         )
 
         with tab_chart:
-            st.plotly_chart(fig, use_container_width=True)
+            st.plotly_chart(fig, width="stretch")
             _render_export_controls(fig, dataset)
         with tab_table:
             if not use_iso2:
                 df = df.copy()
                 df["country"] = df["country"].map(lambda c: ISO2_TO_NAME.get(c, c))
-            st.dataframe(df, use_container_width=True)
+            st.dataframe(df, width="stretch")
 
     except (ValueError, KeyError) as e:
         st.error(f"No data available for this selection: {e}")
@@ -1009,7 +981,7 @@ elif spec["type"] == "h2o_cost":
                 show_totals=show_totals,
                 flip_axes=flip_axes,
             )
-            st.plotly_chart(fig, use_container_width=True)
+            st.plotly_chart(fig, width="stretch")
             _render_export_controls(fig, dataset)
 
         with tab_table:
@@ -1017,7 +989,7 @@ elif spec["type"] == "h2o_cost":
                 df_scen[df_scen["year"] == selected_year]
                 .sort_values(["scen"])
                 .round(2),
-                use_container_width=True,
+                width="stretch",
             )
 
     except (ValueError, KeyError, FileNotFoundError) as e:

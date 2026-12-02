@@ -1,0 +1,34 @@
+# Used by both Snakemake and the serial Python entry point.
+postprocessing:
+  run_name_prefix: scenarios_H2G
+  # output_suffix: 3H
+  # query: "clusters == '10' and discountrate == 0.1046 and sopts == '3H'"
+  # output_suffix: main
+  # query: "clusters == '10' and discountrate == 0.1046 and sopts == '1H'"
+  # output_suffix: export_store
+  # query: "clusters == '11' and sopts == '1H'"
+  output_suffix: wacc
+  query: "(clusters == '10' and discountrate != 0.1046 and sopts == '1H') or (clusters == '10' and country in ['MR'] and sopts == '1H')"
+  plot_config: plot_summary.yaml
+  # Existing local data is the safe default; enable only for a fresh checkout.
+  download_inputs: false
+  # Optional: run_names: [H2G_A_CD_2035, H2G_A_NA_2035]
+  # Optional: config_dir, summary_dir, cache_dir, python_executable
+  mem_mb: 4096
+  runtime: 30  # minutes per network; benchmark before submitting a large batch
+
+
+
+  
+# output_suffix = "main"
+# query = "clusters == '10' and discountrate == 0.1046 and sopts == '1H'"
+
+# output_suffix = "3H"
+# query = "clusters == '10' and discountrate == 0.1046 and sopts == '3H'"
+
+# output_suffix = "export_store"
+# query = "clusters == '11' and sopts == '1H'"
+
+
+# output_suffix = "wacc"
+# query = "(clusters == '10' and discountrate != 0.1046 and sopts == '1H') or (clusters == '10' and country in ['MR'] and sopts == '1H')"

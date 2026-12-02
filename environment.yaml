@@ -7,7 +7,8 @@ dependencies:
   - snakemake-minimal<8
   - jupyterlab
   - plotly==6.2
-  - streamlit
+  - streamlit>=1.64
+  - shapely>=2.0
   - pip:
     - kaleido==0.1.0post1 # for image export with plotly on windows
     # - kaleido # for image export with plotly on linux

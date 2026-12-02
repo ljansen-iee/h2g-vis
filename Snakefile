@@ -1,3 +1,10 @@
+from pathlib import Path
+
+configfile: "workflow/postprocessing.yaml"
+
+include: "workflow/postprocessing.smk"
+
+
 rule retrieve_h2_networks:
     output:
         directory("networks/solved_h2")
@@ -38,18 +45,7 @@ rule retrieve_configs:
         rm -rf ./pypsa-earth-h2g-a/
         """
 
-rule prepare_postprocessing:
-    input:
-        ".AP2_results_done",
-        configs = directory("configs")
-    output:
-        touch(".postprocess_done")
-    threads: 1
-    script:
-        "scripts/make_stats_dicts.py"
-
 rule all:
     input:
         "networks/solved_h2",
-        ".AP2_results_done",
-        ".postprocess_done"
+        rules.prepare_postprocessing.output

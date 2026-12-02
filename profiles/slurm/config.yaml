@@ -1,0 +1,10 @@
+# Optional: Snakemake >=8.11 plus snakemake-executor-plugin-slurm.
+# The workflow also supports Snakemake 7's legacy --cluster interface.
+executor: slurm
+jobs: 20
+latency-wait: 60
+keep-going: true
+default-resources:
+  mem_mb: 4096
+  runtime: 30
+# Add your site's slurm_account and slurm_partition here or on the command line.

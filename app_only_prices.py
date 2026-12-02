@@ -5,6 +5,8 @@ import plotly.express as px
 import numpy as np
 import plotly.graph_objects as go
 
+from scripts.plot_helpers import export_plotly_figure
+
 
 st.set_page_config(page_title="H2Global meets Africa", layout="wide")
 
@@ -81,7 +83,7 @@ fig = go.Figure(
                 x=data["data_start"],
                 y=data["valid_countries"],
                 mode="markers+text",
-                name=data_start,
+                name=data_start.replace("MtH2export", " Mt hydrogen export"),
                 text=[f"{v:.1f}" for v in data["data_start"]],           
                 textposition="top center",
                 textfont=dict(size=15),
@@ -95,7 +97,7 @@ fig = go.Figure(
                 x=data["data_end"],
                 y=data["valid_countries"],
                 mode="markers+text",
-                name=data_end,
+                name=data_end.replace("MtH2export", " Mt hydrogen export"),
                 text=[f"{v:.1f}" for v in data["data_end"]],
                 textposition="top center",
                 textfont=dict(size= 15),
@@ -108,7 +110,8 @@ fig = go.Figure(
     )
 
 fig.update_layout(
-        title= f"Marginal price for H2 at export port in {year} <br><sub>Per country and H2 export volume in €/MWh_H2_LHV <sub>",
+        title=f"Marginal export cost of hydrogen in {year}",
+        xaxis_title="Marginal export cost of hydrogen (€/MWh, LHV)",
         title_font_size=30,
         width=400,
         height=max(750, len(data["valid_countries"]) * 50),
@@ -119,3 +122,15 @@ if topic == "Marginal prices":
     if skipped_countries:
         st.warning(f"⚠️ Skipped {len(skipped_countries)} country(ies) due to missing scenario data: " + ", ".join(skipped_countries))
     st.plotly_chart(fig)
+    with st.container(horizontal=True, horizontal_alignment="right"):
+        svg_bytes = export_plotly_figure(fig, format="svg")
+        if svg_bytes is None:
+            st.caption("⚠ SVG export unavailable (check Kaleido)")
+        else:
+            st.download_button(
+                label="⬇ Download figure (.svg)",
+                data=svg_bytes,
+                file_name=f"marginal_export_cost_{year}.svg",
+                mime="image/svg+xml",
+                on_click="ignore",
+            )

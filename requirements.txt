@@ -1,7 +1,7 @@
-streamlit>=1.18
+streamlit>=1.64
 pandas
 numpy
 plotly
 pyyaml
-pydeck
+shapely>=2.0
 kaleido<=1.0
